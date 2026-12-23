@@ -51,7 +51,13 @@ let doc = load();
 const st = Object.assign({ level: 'project', view: innerWidth < 760 ? 'list' : 'map', stage: null, closed: [] }, readJSON(UI_KEY));
 if (!LEVELS[st.level]) st.level = 'project';
 if (!doc.stages.some(s => s.id === st.stage)) st.stage = null;
-const closed = new Set(st.closed);
+/* Lo que está cerrado se recuerda por separado en cada vista. Lo menos usado empieza cerrado para que el mapa se lea. */
+const shut = new Set(st.closedV === 3 ? st.closed : ['drive:d-templates', 'drive:d-projects', 'master:d-tb', 'master:d-tp', 'master:d-tl']);
+st.closedV = 3;
+const closed = {
+  has: id => shut.has(`${viewKey()}:${id}`), add: id => shut.add(`${viewKey()}:${id}`), delete: id => shut.delete(`${viewKey()}:${id}`),
+  clear: () => { for (const k of [...shut]) if (k.startsWith(viewKey() + ':')) shut.delete(k); },
+};
 let selected = null, editing = null, undo = [], redo = [], saveFailed = false;
 let cam = { x: 40, y: 40, z: 1 }, needFit = true;
 
@@ -64,13 +70,13 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(doc)); saveFailed = false; }
   catch { if (!saveFailed) toast('Este navegador no deja guardar. Exporta antes de cerrar la página.'); saveFailed = true; }
 }
-function saveUI() { st.closed = [...closed]; try { localStorage.setItem(UI_KEY, JSON.stringify(st)); } catch { /* solo preferencias */ } }
+function saveUI() { st.closed = [...shut]; try { localStorage.setItem(UI_KEY, JSON.stringify(st)); } catch { /* solo preferencias */ } }
 /* La carpeta MASTER es la misma del Drive, vista de cerca. Si se borra, su vista desaparece. */
 const master = () => indexTree(doc.trees.drive).get('d-master')?.node;
 const inMaster = () => st.level === 'drive' && !!st.master && !!master();
 const tree = () => (inMaster() ? master() : doc.trees[st.level]);
 const viewKey = () => (inMaster() ? 'master' : st.level);
-const viewName = () => (inMaster() ? 'Hojas maestras' : LEVELS[st.level]);
+const viewName = () => (inMaster() ? 'Hojas y plantillas' : LEVELS[st.level]);
 const stageOf = id => doc.stages.find(s => s.id === id);
 const viewIdx = () => (st.level === 'project' && st.stage ? stageIndex(doc, st.stage) : Infinity);
 const shown = n => st.level !== 'project' || stageIndex(doc, n.stage) <= viewIdx();
@@ -104,7 +110,7 @@ function liveText(input, apply) {
   input.addEventListener('focus', () => { started = false; });
   input.addEventListener('input', () => {
     if (!started) { snapshot(); started = true; }
-    apply(input.value); save(); renderCanvas(); renderSidebar(); renderBar();
+    apply(input.value); save(); if (st.page === 'names') renderSchemes(); else renderCanvas(); renderSidebar(); renderBar();
   });
 }
 
@@ -168,13 +174,14 @@ function removeNode(id) {
   const i = e.parent.children.indexOf(e.node), next = e.parent.children[i + 1] || e.parent.children[i - 1] || e.parent;
   let inside = -1; walk(e.node, () => inside++);
   selected = shown(next) ? next.id : e.parent.id;
-  change(() => { e.parent.children.splice(i, 1); }, `«${e.node.name}» eliminada${inside ? `, con ${inside} ${inside === 1 ? 'elemento' : 'elementos'} dentro` : ''}.`.replace('eliminada', ['folder', 'tab'].includes(e.node.type) ? 'eliminada' : 'eliminado'));
+  change(() => { e.parent.children.splice(i, 1); }, `«${plain(e.node.name)}» eliminada${inside ? `, con ${inside} ${inside === 1 ? 'elemento' : 'elementos'} dentro` : ''}.`.replace('eliminada', ['folder', 'tab'].includes(e.node.type) ? 'eliminada' : 'eliminado'));
   focusNode(selected);
 }
 function duplicate(id) {
   const e = indexTree(tree()).get(id);
   if (!e || !e.parent) return;
   const c = copyNode(e.node);
+  walk(c, x => { delete x.today; delete x.ok; });
   c.name = uniqueName(e.parent, `${c.name} copia`);
   selected = editing = c.id;
   change(() => { e.parent.children.splice(e.parent.children.indexOf(e.node) + 1, 0, c); });
@@ -228,9 +235,63 @@ function rename(id) { selected = id; editing = id; render(); }
 function finishRename() { const i = $('canvas').querySelector('.rename'); if (i) i.blur(); }
 function toggle(id) { closed.has(id) ? closed.delete(id) : closed.add(id); saveUI(); render(); }
 
+/* ---------- Nombres con piezas ---------- */
+/* Pinta un nombre: cada pieza destacada, o su ejemplo si se piden ejemplos. */
+function nameNodes(name, example = st.example) {
+  return nameParts(doc, name).map(p => p.token ? el('span', { class: 'tok' }, example ? tokenValue(p.token, st.level === 'project' ? st.stage : null) : p.token.name) : p.text);
+}
+/* Cambio sin repintar los campos en los que se está escribiendo. */
+function quiet(fn) {
+  const before = JSON.stringify(doc);
+  if (fn() === false || JSON.stringify(doc) === before) return false;
+  undo.push(before); redo = []; save(); renderSchemes(); renderSidebar(); renderBar();
+  return true;
+}
+function renderNames() {
+  const text = (label, value, apply, attrs = {}) => { const i = el('input', { 'aria-label': label, value, ...attrs }); liveText(i, apply); return i; };
+  const rows = doc.naming.tokens.map(t => {
+    const name = el('input', { class: 'tokname', 'aria-label': 'Nombre de la pieza', value: t.name, maxlength: 30 });
+    name.addEventListener('change', () => { if (!quiet(() => renameToken(doc, t.id, name.value)) && name.value.trim().toUpperCase() !== t.name) toast('Ese nombre está vacío o ya lo usa otra pieza.'); name.value = t.name; });
+    const own = Object.keys(t.byStage).length;
+    return el('div', { class: 'token' }, name, text('Ejemplo', t.example, v => { t.example = v; }, { maxlength: 80 }), text('Cómo se escribe', t.desc, v => { t.desc = v; }),
+      el('button', { class: 'btn icon', 'aria-label': `Eliminar la pieza ${t.name}`, title: 'Eliminar', onclick: () => change(() => removeToken(doc, t.id), `Pieza «${t.name}» eliminada. En los nombres queda como texto normal.`) }, ui('trash-2')),
+      el('details', { open: own > 0 }, el('summary', {}, 'Cambia según la etapa'),
+        el('div', { class: 'bystage' }, ...doc.stages.map(s => el('label', {}, dot(s.color), el('span', {}, s.name), text(`Ejemplo en ${s.name}`, t.byStage[s.id] || '', v => { if (v) t.byStage[s.id] = v; else delete t.byStage[s.id]; }, { placeholder: 'Igual', maxlength: 80 }))))));
+  });
+  const rules = el('textarea', { rows: 5, 'aria-label': 'Reglas generales' });
+  rules.value = doc.naming.rules; liveText(rules, v => { doc.naming.rules = v; });
+  $('canvas').replaceChildren(el('div', { class: 'names' },
+    el('h2', {}, 'Piezas'), el('p', {}, 'Las partes que cambian de un proyecto a otro. Se combinan para formar el nombre de cualquier carpeta o archivo.'),
+    el('div', { class: 'token toks-head', 'aria-hidden': 'true' }, el('span', {}, 'Pieza'), el('span', {}, 'Ejemplo'), el('span', {}, 'Cómo se escribe')), ...rows,
+    el('button', { class: 'btn', onclick: () => {
+      let i = 1; while (doc.naming.tokens.some(t => t.name === `PIEZA ${i}`)) i++;
+      change(() => { doc.naming.tokens.push({ id: newId(), name: `PIEZA ${i}`, desc: '', example: '', byStage: {} }); });
+      const f = [...$('canvas').querySelectorAll('.tokname')].at(-1); f.focus(); f.select();
+    } }, ui('plus'), 'Nueva pieza'),
+    el('h2', {}, 'Reglas generales'), rules,
+    el('h2', {}, 'Nombres que usan piezas'), el('p', {}, 'Haz clic en uno para cambiarlo. Para crear otro, inserta una pieza en el nombre de cualquier carpeta o archivo.'),
+    el('div', { id: 'schemes' })));
+  renderSchemes();
+}
+function renderSchemes() {
+  const box = $('schemes'); if (!box) return;
+  const list = [];
+  for (const level of Object.keys(LEVELS)) {
+    const idx = indexTree(doc.trees[level]);
+    for (const [id, { node, parent }] of idx) if (hasTokens(doc, node.name)) list.push(el('button', { class: 'scheme', onclick: () => {
+      goLevel(level); if (st.view !== 'list' && st.view !== 'map') st.view = 'list'; st.stage = null;
+      for (let p = parent; p; p = idx.get(p.id).parent) closed.delete(p.id);
+      saveUI(); selected = null; select(id, true);
+    } }, fileIcon(node.type), el('span', { class: 'sch' }, el('span', { class: 'name' }, ...nameNodes(node.name, false)),
+      el('small', {}, level === 'project' ? doc.stages.map(s => exampleName(doc, node.name, s.id)).filter((x, i, a) => i >= stageIndex(doc, node.stage) && a.indexOf(x, stageIndex(doc, node.stage)) === i).join('  →  ') : exampleName(doc, node.name))),
+      el('small', { class: 'where' }, parent ? 'En ' + plain(parent.name) : LEVELS[level])));
+  }
+  box.replaceChildren(...(list.length ? list : [el('p', {}, 'Todavía ningún nombre lleva piezas.')]));
+}
+
 /* ---------- Dibujo del árbol ---------- */
 function nameEl(n) {
-  if (editing !== n.id) return el('span', { class: 'name', title: n.name }, n.name);
+  if (editing !== n.id) return el('span', { class: 'name', title: `${plain(n.name)}${hasTokens(doc, n.name) ? `\nEjemplo: ${exampleName(doc, n.name, st.level === 'project' ? st.stage : null)}` : ''}` }, ...nameNodes(n.name));
   const input = el('input', { class: 'rename', value: n.name, 'aria-label': 'Nombre', maxlength: 120 });
   let done = false;
   const finish = ok => {
@@ -277,7 +338,7 @@ addEventListener('pointermove', ev => {
     if (Math.hypot(ev.clientX - press.x, ev.clientY - press.y) < 5) return;
     dragging = press.id;
     const n = indexTree(tree()).get(dragging).node;
-    ghost = el('div', { class: 'ghost' }, fileIcon(n.type, nodeColor(n)), n.name);
+    ghost = el('div', { class: 'ghost' }, fileIcon(n.type, nodeColor(n)), plain(n.name));
     document.body.append(ghost); document.body.classList.add('is-dragging'); press.e.classList.add('dragging');
   }
   ghost.style.transform = `translate(${ev.clientX + 12}px,${ev.clientY + 8}px)`;
@@ -314,21 +375,33 @@ function dropZone(e, n, isRoot, y) {
 }
 const clearDrop = () => document.querySelectorAll('.drop-in,.drop-before,.drop-after').forEach(x => x.classList.remove('drop-in', 'drop-before', 'drop-after'));
 const kidsOf = n => (closed.has(n.id) ? [] : n.children.filter(shown));
+const pending = n => !!n.today && !n.ok;
 const isNew = n => st.level === 'project' && st.stage && n.stage === st.stage && n !== tree();
 const button = (cls, label, icon, run) => el('button', { class: cls, 'aria-label': label, title: label, tabindex: -1, onclick: e => { e.stopPropagation(); run(e.currentTarget); } }, icon);
 function holdsTags(n) {
   return (n.holds || []).map(h => el('span', { class: 'tag' }, dot(stageOf(h).color), `Proyectos en ${stageOf(h).name}`));
 }
 
-const W = 244, GAP = 46, VGAP = 7;
+const GAP = 46, VGAP = 7;
+/* Cada columna del mapa es tan ancha como su nombre más largo, dentro de un límite. */
+const pen = document.createElement('canvas').getContext('2d');
+function nameWidth(n) {
+  pen.font = `600 15.5px ${getComputedStyle(document.body).fontFamily}`;
+  const extra = nameParts(doc, n.name).filter(p => p.token).length * 8;
+  const text = st.example ? exampleName(doc, n.name, st.level === 'project' ? st.stage : null) : plain(n.name);
+  return Math.min(430, Math.max(n.desc || pending(n) ? 210 : 150, Math.ceil(pen.measureText(text).width) + extra + 62));
+}
 let lastPos = new Map(), lastLevel = null;
 function renderMap() {
   const world = el('div', { class: 'world', role: 'tree', 'aria-label': viewName() }), pos = new Map(), lines = [];
-  const height = n => (n.desc || (st.level === 'drive' && n.holds?.length) ? 54 : 38);
+  const height = n => (n.desc || pending(n) || (st.level === 'drive' && n.holds?.length) ? 54 : 38);
   let y = 0, right = 0;
+  const wide = [], left = [0];
+  walkShown(tree(), (n, p, d) => { wide[d] = Math.max(wide[d] || 0, nameWidth(n)); });
+  wide.forEach((w, d) => { left[d + 1] = left[d] + w + GAP; });
   const place = (n, depth) => {
-    const kids = kidsOf(n), h = height(n), p = { x: depth * (W + GAP), h };
-    pos.set(n.id, p); right = Math.max(right, p.x + W);
+    const kids = kidsOf(n), h = height(n), p = { x: left[depth], w: wide[depth], h };
+    pos.set(n.id, p); right = Math.max(right, p.x + p.w);
     if (!kids.length) { p.y = y; y += h + VGAP; return p; }
     const top = y, ps = kids.map(k => place(k, depth + 1));
     p.y = (ps[0].y + ps[0].h / 2 + ps.at(-1).y + ps.at(-1).h / 2) / 2 - h / 2;
@@ -342,7 +415,7 @@ function renderMap() {
   const NS = 'http://www.w3.org/2000/svg', g = document.createElementNS(NS, 'svg');
   g.setAttribute('class', 'lines'); g.setAttribute('width', right); g.setAttribute('height', y); g.setAttribute('aria-hidden', 'true');
   for (const [p, q, n] of lines) {
-    const x1 = p.x + W, y1 = p.y + p.h / 2, x2 = q.x, y2 = q.y + q.h / 2, m = (x1 + x2) / 2, l = document.createElementNS(NS, 'path');
+    const x1 = p.x + p.w, y1 = p.y + p.h / 2, x2 = q.x, y2 = q.y + q.h / 2, m = (x1 + x2) / 2, l = document.createElementNS(NS, 'path');
     l.setAttribute('d', `M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`);
     if (isNew(n)) l.style.stroke = nodeColor(n);
     g.append(l);
@@ -350,21 +423,21 @@ function renderMap() {
   world.append(g);
   walkShown(tree(), (n, parent, depth) => {
     const p = pos.get(n.id), hidden = closed.has(n.id) ? n.children.filter(shown).length : 0, has = n.children.some(shown);
-    const second = st.level === 'drive' && n.holds?.length ? el('span', { class: 'tags' }, ...holdsTags(n)) : n.desc && el('span', { class: 'desc', title: n.desc }, n.desc);
+    const second = st.level === 'drive' && n.holds?.length ? el('span', { class: 'tags' }, ...holdsTags(n)) : (n.desc || pending(n)) && el('span', { class: 'desc', title: n.desc }, pending(n) && el('b', { class: 'prop' }, 'Propuesta'), n.desc);
     const e = el('div', { class: `node ${n.type === 'folder' ? 'is-folder' : 'is-file'}${isNew(n) ? ' is-new' : ''}${parent ? '' : ' is-root'}` },
       fileIcon(n.type, nodeColor(n)), el('span', { class: 'text' }, nameEl(n), second),
-      ['folder', 'sheet'].includes(n.type) && button('add', `Añadir dentro de ${n.name}`, ui('plus'), b => { select(n.id); openMenu(b.isConnected ? b : $('canvas').querySelector(`[data-id="${CSS.escape(n.id)}"]`), addItems(n.id)); }),
+      ['folder', 'sheet'].includes(n.type) && button('add', `Añadir dentro de ${plain(n.name)}`, ui('plus'), b => { select(n.id); openMenu(b.isConnected ? b : $('canvas').querySelector(`[data-id="${CSS.escape(n.id)}"]`), addItems(n.id)); }),
       has && button('fold' + (hidden ? ' closed' : ''), hidden ? `Abrir (${hidden} dentro)` : 'Cerrar', hidden ? String(hidden) : ui('minus'), () => toggle(n.id)));
     e.setAttribute('aria-level', depth + 1);
     e.setAttribute('aria-label', label(n));
-    Object.assign(e.style, { left: p.x + 'px', top: p.y + 'px', width: W + 'px', height: p.h + 'px' });
+    Object.assign(e.style, { left: p.x + 'px', top: p.y + 'px', width: p.w + 'px', height: p.h + 'px' });
     e.style.setProperty('--c', nodeColor(n));
     wire(e, n, !parent);
     world.append(e);
   });
   world.dataset.w = right; world.dataset.h = y;
   $('canvas').replaceChildren(world);
-  if (needFit || lastLevel !== viewKey()) { fit(); needFit = false; } else applyCam();
+  if (needFit || lastLevel !== viewKey()) { fit(.64); needFit = false; } else applyCam();
   // Al cambiar de etapa o mover algo, cada carpeta viaja a su sitio para que se vea qué ha cambiado.
   if (lastLevel === viewKey() && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const ease = { duration: 260, easing: 'cubic-bezier(.16,1,.3,1)' };
@@ -379,7 +452,7 @@ function renderMap() {
   lastPos = pos; lastLevel = viewKey();
 }
 function walkShown(n, fn, parent = null, depth = 0) { fn(n, parent, depth); kidsOf(n).forEach(c => walkShown(c, fn, n, depth + 1)); }
-const label = n => `${n.name}, ${TYPES[n.type]}${st.level === 'project' ? `, desde ${stageOf(n.stage).name}` : ''}`;
+const label = n => `${plain(n.name)}, ${TYPES[n.type]}${st.level === 'project' ? `, desde ${stageOf(n.stage).name}` : ''}`;
 
 function renderList() {
   const top = $('canvas').scrollTop, body = el('div', { role: 'tree', 'aria-label': viewName(), class: 'rows' });
@@ -389,8 +462,8 @@ function renderList() {
       el('span', { class: 'c-name' },
         has ? button('twist' + (closed.has(n.id) ? '' : ' open'), closed.has(n.id) ? 'Abrir' : 'Cerrar', ui('chevron-right'), () => toggle(n.id)) : el('span', { class: 'twist' }),
         fileIcon(n.type, nodeColor(n)), nameEl(n),
-        ['folder', 'sheet'].includes(n.type) && button('add', `Añadir dentro de ${n.name}`, ui('plus'), b => { const r = b.getBoundingClientRect(); select(n.id); openMenu({ x: r.left, y: r.bottom }, addItems(n.id)); })),
-      el('span', { class: 'c-desc', title: n.desc }, n.desc || ''),
+        ['folder', 'sheet'].includes(n.type) && button('add', `Añadir dentro de ${plain(n.name)}`, ui('plus'), b => { const r = b.getBoundingClientRect(); select(n.id); openMenu({ x: r.left, y: r.bottom }, addItems(n.id)); })),
+      el('span', { class: 'c-desc', title: n.desc }, pending(n) && el('b', { class: 'prop' }, 'Propuesta'), n.desc || ''),
       el('span', { class: 'c-stage' }, ...(st.level === 'project' ? [dot(nodeColor(n)), stageOf(n.stage).name] : holdsTags(n))));
     e.style.setProperty('--d', depth); e.style.setProperty('--c', nodeColor(n));
     e.setAttribute('aria-level', depth + 1); e.setAttribute('aria-label', label(n));
@@ -403,6 +476,7 @@ function renderList() {
   lastLevel = null;
 }
 function renderCanvas() {
+  if (st.page === 'names') { const y = $('canvas').scrollTop; $('canvas').className = 'canvas page'; renderNames(); $('canvas').scrollTop = y; lastLevel = null; return; }
   const had = $('canvas').contains(document.activeElement) && document.activeElement.dataset?.id;
   $('canvas').className = 'canvas ' + st.view;
   st.view === 'map' ? renderMap() : renderList();
@@ -417,11 +491,14 @@ function applyCam() {
   if (w) w.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.z})`;
   $('z-val').textContent = Math.round(cam.z * 100) + ' %';
 }
-function fit() {
+function fit(min = .2) {
   const w = $('canvas').querySelector('.world'), c = $('canvas');
   if (!w) return;
-  const W0 = +w.dataset.w, H0 = +w.dataset.h, z = Math.max(.2, Math.min(1, (c.clientWidth - 72) / W0, (c.clientHeight - 100) / H0));
+  const W0 = +w.dataset.w, H0 = +w.dataset.h, z = Math.max(min, Math.min(1, (c.clientWidth - 72) / W0, (c.clientHeight - 100) / H0));
   cam = { z, x: Math.max(28, (c.clientWidth - W0 * z) / 2), y: Math.max(24, (c.clientHeight - 40 - H0 * z) / 2) };
+  // Si no cabe todo, al menos la carpeta principal tiene que verse.
+  const root = parseFloat(w.querySelector('.is-root').style.top) * z;
+  cam.y = Math.min(cam.y, c.clientHeight * .6 - root);
   applyCam();
 }
 function zoomAt(f, x = $('canvas').clientWidth / 2, y = $('canvas').clientHeight / 2) {
@@ -431,13 +508,13 @@ function zoomAt(f, x = $('canvas').clientWidth / 2, y = $('canvas').clientHeight
 }
 function reveal(e) {
   const c = $('canvas').getBoundingClientRect(), x = c.left + cam.x + parseFloat(e.style.left) * cam.z, y = c.top + cam.y + parseFloat(e.style.top) * cam.z;
-  const w = W * cam.z, h = 54 * cam.z, pad = 24;
+  const w = parseFloat(e.style.width) * cam.z, h = 54 * cam.z, pad = 24;
   if (x < c.left + pad) cam.x += c.left + pad - x; else if (x + w > c.right - pad) cam.x -= x + w - c.right + pad;
   if (y < c.top + pad) cam.y += c.top + pad - y; else if (y + h > c.bottom - 60) cam.y -= y + h - c.bottom + 60;
   applyCam();
 }
 $('canvas').addEventListener('wheel', e => {
-  if (st.view !== 'map') return;
+  if (st.view !== 'map' || st.page) return;
   e.preventDefault();
   const r = $('canvas').getBoundingClientRect(), k = e.deltaMode === 1 ? 16 : 1;
   if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * k * .008), e.clientX - r.left, e.clientY - r.top);
@@ -446,7 +523,7 @@ $('canvas').addEventListener('wheel', e => {
 const touches = new Map();
 let panned = false;
 $('canvas').addEventListener('pointerdown', e => {
-  if (st.view !== 'map' || e.button || (e.pointerType === 'mouse' && e.target.closest('.node'))) return;
+  if (st.view !== 'map' || st.page || e.button || (e.pointerType === 'mouse' && e.target.closest('.node'))) return;
   if (!touches.size) panned = false;
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
 });
@@ -461,20 +538,21 @@ addEventListener('pointermove', e => {
   p.x = e.clientX; p.y = e.clientY;
 });
 ['pointerup', 'pointercancel'].forEach(t => addEventListener(t, e => { touches.delete(e.pointerId); if (!touches.size) $('canvas').classList.remove('panning'); }));
-$('canvas').addEventListener('click', e => { if (!e.target.closest('.node,.row,.head') && !panned && selected) { selected = null; render(); } });
+$('canvas').addEventListener('click', e => { if (!e.target.closest('.node,.row,.head,.names') && !panned && selected) { selected = null; render(); } });
 
 /* ---------- Barra lateral ---------- */
-function goLevel(l, m = false) { finishRename(); st.level = l; st.master = m; selected = null; document.body.classList.remove('side-open'); saveUI(); render(); }
-function goStage(id) { finishRename(); st.level = 'project'; st.stage = id; selected = null; document.body.classList.remove('side-open'); saveUI(); render(); }
+function goLevel(l, m = false) { finishRename(); st.level = l; st.master = m; st.page = null; selected = null; document.body.classList.remove('side-open'); saveUI(); render(); }
+function goStage(id) { finishRename(); st.page = null; st.level = 'project'; st.stage = id; selected = null; document.body.classList.remove('side-open'); saveUI(); render(); }
 function countNew(id) { let n = 0; walk(doc.trees.project, (x, p) => { if (p && x.type === 'folder' && x.stage === id) n++; }); return n; }
 function renderSidebar() {
   const item = (on, icon, text, run, extra) => el('button', { class: 'item', 'aria-current': on ? 'true' : null, onclick: run }, icon, el('span', { class: 'lbl' }, text), extra);
-  const inProject = st.level === 'project';
+  const names = st.page === 'names', inProject = st.level === 'project' && !names;
   $('sidebar').replaceChildren(...[
     el('h2', {}, 'Nivel'),
-    item(!inProject && !inMaster(), ui('hard-drive'), LEVELS.drive, () => goLevel('drive')),
-    master() && item(inMaster(), fileIcon('sheet'), 'Hojas maestras', () => goLevel('drive', true)),
+    item(!names && !inProject && !inMaster(), ui('hard-drive'), LEVELS.drive, () => goLevel('drive')),
+    master() && item(!names && inMaster(), fileIcon('sheet'), 'Hojas y plantillas', () => goLevel('drive', true)),
     item(inProject, ui('folder-open'), LEVELS.project, () => goLevel('project')),
+    item(names, ui('pencil'), 'Nombres', () => { finishRename(); st.page = 'names'; selected = null; document.body.classList.remove('side-open'); saveUI(); render(); }),
     el('h2', {}, 'Etapas del proyecto'),
     item(inProject && !st.stage, ui('layers'), 'Todas las etapas', () => goStage(null)),
     ...doc.stages.map(s => item(inProject && st.stage === s.id, dot(s.color), s.name, () => goStage(s.id),
@@ -487,7 +565,7 @@ function addStage() {
   const id = newId(), used = new Set(doc.stages.map(s => s.color)), names = { children: doc.stages };
   // Con una etapa abierta, la nueva va justo después; si no, al final.
   const at = st.level === 'project' && st.stage ? viewIdx() + 1 : doc.stages.length;
-  st.level = 'project'; selected = null;
+  st.level = 'project'; st.page = null; selected = null;
   change(() => { doc.stages.splice(at, 0, { id, name: uniqueName(names, 'Nueva etapa'), color: COLORS.find(c => !used.has(c)) || COLORS[at % COLORS.length], desc: '' }); st.stage = id; });
   saveUI();
   const i = $('inspector').querySelector('input'); if (i) { i.focus(); i.select(); }
@@ -500,12 +578,21 @@ function shiftStage(id, by) {
 function field(text, input, hint) { return el('label', { class: 'field' }, el('span', {}, text), input, hint && el('small', {}, hint)); }
 function renderInspector() {
   const box = $('inspector'), e = cur();
+  if (st.page === 'names') {
+    document.body.classList.remove('has-detail');
+    return box.replaceChildren(el('div', { class: 'help' }, el('h2', {}, 'Cómo funcionan los nombres'),
+      el('p', {}, 'Un nombre mezcla texto fijo y piezas. Las piezas se rellenan en cada proyecto.'),
+      el('p', { class: 'sample' }, 'PENCIL ', ...nameNodes(doc.trees.project.name, false)), el('p', {}, `Ejemplo: PENCIL ${exampleName(doc, doc.trees.project.name)}`),
+      el('ul', {}, el('li', {}, 'Si cambias el nombre de una pieza, cambia en todos los sitios donde se usa.'),
+        el('li', {}, 'Una pieza puede tener otro ejemplo en cada etapa, como el código de una puja y el de un proyecto aprobado.'),
+        el('li', {}, 'Con «Ver nombres de ejemplo» el árbol se ve como quedaría en un proyecto real.'))));
+  }
   document.body.classList.toggle('has-detail', !!e || (st.level === 'project' && !!st.stage));
   if (e) return box.replaceChildren(...nodePanel(e));
   if (st.level === 'project' && st.stage) return box.replaceChildren(...stagePanel(stageOf(st.stage)));
   box.replaceChildren(el('div', { class: 'help' },
     el('h2', {}, viewName()),
-    el('p', {}, inMaster() ? 'Las hojas de las que tira todo: proyectos, master pencil, crew, fechas y plantillas. Una hoja se abre para ver sus pestañas.' : st.level === 'drive' ? 'Dónde vive cada cosa: divisiones, plantillas y las carpetas que guardan los proyectos.' : 'Las carpetas que recibe cada proyecto. El color dice en qué etapa aparecen.'),
+    el('p', {}, inMaster() ? 'Las hojas de las que tira todo (proyectos, master pencil, crew, fechas) y las plantillas. Lo marcado como «Propuesta» todavía no está ahí. Una hoja se abre para ver sus pestañas.' : st.level === 'drive' ? 'Dónde vive cada cosa: divisiones, plantillas y las carpetas que guardan los proyectos.' : 'Las carpetas que recibe cada proyecto. El color dice en qué etapa aparecen.'),
     el('ul', {},
       el('li', {}, 'Haz clic en una carpeta para explicar qué va dentro.'),
       el('li', {}, 'Pulsa ', ui('plus'), ' para añadir subcarpetas o archivos de ejemplo.'),
@@ -523,7 +610,14 @@ function nodePanel({ node: n, parent }) {
   desc.value = n.desc;
   liveText(desc, v => { n.desc = v; });
   out.push(el('div', { class: 'title' }, fileIcon(n.type, nodeColor(n)), el('span', {}, TYPES[n.type]), closeButton()));
+  const eg = el('small', { class: 'eg' }), showEg = () => { eg.textContent = hasTokens(doc, name.value) ? `Ejemplo: ${exampleName(doc, name.value, st.level === 'project' ? st.stage : null)}` : ''; };
+  name.addEventListener('input', showEg); showEg();
+  if (pending(n)) out.push(el('div', { class: 'notice' }, el('p', {}, el('b', {}, 'Sitio propuesto. '), `Hoy: ${n.today}`), el('button', { class: 'btn', onclick: () => change(() => { n.ok = true; }, 'Sitio confirmado.') }, ui('check'), 'Confirmar este sitio')));
   out.push(field('Nombre', name, parent ? null : st.level === 'project' ? 'Es el modelo de nombre de todos los proyectos.' : null));
+  out.push(el('div', { class: 'pieces' }, el('span', {}, 'Insertar pieza'), el('div', {}, ...doc.naming.tokens.map(t => el('button', { class: 'tok', title: t.desc, onmousedown: ev => ev.preventDefault(), onclick: () => {
+    if (document.activeElement !== name) { name.focus(); name.setSelectionRange(name.value.length, name.value.length); }
+    name.setRangeText(`{${t.name}}`, name.selectionStart, name.selectionEnd, 'end'); name.dispatchEvent(new Event('input'));
+  } }, t.name))), eg));
   out.push(field(folder ? 'Qué va dentro' : 'Para qué sirve', desc));
   if (!folder && n.type !== 'tab') {
     const s = el('select', { disabled: n.children.length > 0, onchange: () => change(() => { n.type = s.value; }) }, ...FILES.map(t => el('option', { value: t }, TYPES[t])));
@@ -550,7 +644,7 @@ function nodePanel({ node: n, parent }) {
   }
   if (parent) {
     const s = el('select', { onchange: () => moveTo(n.id, s.value) });
-    for (const [id, x] of idx) if (canHold(x.node, n.type) && !contains(n, id)) s.append(el('option', { value: id }, '\u2003'.repeat(x.depth) + x.node.name));
+    for (const [id, x] of idx) if (canHold(x.node, n.type) && !contains(n, id)) s.append(el('option', { value: id }, '\u2003'.repeat(x.depth) + plain(x.node.name)));
     s.value = parent.id; out.push(field('Está dentro de', s));
   }
   const act = (text, icon, run, cls = '') => el('button', { class: 'btn ' + cls, onclick: ev => run(ev.currentTarget) }, ui(icon), text);
@@ -574,7 +668,7 @@ function stagePanel(s) {
     }))),
     el('div', { class: 'pair' }, btn('Antes', 'arrow-up', () => shiftStage(s.id, -1), i === 0), btn('Después', 'arrow-down', () => shiftStage(s.id, 1), i === doc.stages.length - 1)),
     el('div', { class: 'field' }, el('span', {}, 'Se añade en esta etapa'), list.length
-      ? el('ul', { class: 'adds' }, ...list.map(n => el('li', {}, el('button', { onclick: () => { let e = indexTree(tree()).get(n.id); while ((e = e.parent && indexTree(tree()).get(e.parent.id))) closed.delete(e.node.id); select(n.id, true); } }, fileIcon(n.type, s.color), n.name))))
+      ? el('ul', { class: 'adds' }, ...list.map(n => el('li', {}, el('button', { onclick: () => { let e = indexTree(tree()).get(n.id); while ((e = e.parent && indexTree(tree()).get(e.parent.id))) closed.delete(e.node.id); select(n.id, true); } }, fileIcon(n.type, s.color), plain(n.name)))))
       : el('small', {}, 'Nada todavía. Lo que crees mientras ves esta etapa se añadirá aquí.')),
     el('div', { class: 'pair end' }, btn('Eliminar etapa', 'trash-2', () => {
       const n = list.length; st.stage = null;
@@ -586,18 +680,21 @@ function stagePanel(s) {
 /* ---------- Barra superior, exportar e importar ---------- */
 function renderBar() {
   $('btn-undo').disabled = !undo.length; $('btn-redo').disabled = !redo.length;
-  $('view-map').setAttribute('aria-pressed', st.view === 'map'); $('view-list').setAttribute('aria-pressed', st.view === 'list');
-  $('zoom').hidden = st.view !== 'map';
+  const names = st.page === 'names';
+  $('view-map').setAttribute('aria-pressed', !names && st.view === 'map'); $('view-list').setAttribute('aria-pressed', !names && st.view === 'list');
+  $('zoom').hidden = names || st.view !== 'map'; $('btn-example').hidden = names; $('btn-example').setAttribute('aria-pressed', !!st.example);
+  if (names) return $('caption').replaceChildren(el('strong', {}, 'Nombres'), ` ${doc.naming.tokens.length} piezas`);
   let total = 0, fresh = 0, bare = 0, files = 0;
   walk(tree(), (n, p) => { if (FILES.includes(n.type) && shown(n)) files++; if (n.type === 'folder' && p && shown(n)) { total++; if (isNew(n)) fresh++; if (!n.desc.trim()) bare++; } });
   const where = st.level === 'drive' ? viewName() : st.stage ? `Proyecto en ${stageOf(st.stage).name}` : 'Proyecto, todas las etapas';
   $('caption').replaceChildren(el('strong', {}, where), ` ${total} ${total === 1 ? 'carpeta' : 'carpetas'}, ${files} ${files === 1 ? 'archivo' : 'archivos'}${st.stage && st.level === 'project' ? `, ${fresh} ${fresh === 1 ? 'carpeta nueva' : 'carpetas nuevas'} en esta etapa` : ''}${bare ? `, ${bare} ${bare === 1 ? 'carpeta' : 'carpetas'} sin explicar` : ''}`);
 }
 function render() { renderCanvas(); renderSidebar(); renderInspector(); renderBar(); }
-function setView(v) { finishRename(); st.view = v; needFit = true; saveUI(); render(); }
+function setView(v) { finishRename(); st.page = null; st.view = v; needFit = true; saveUI(); render(); }
 $('view-map').onclick = () => setView('map'); $('view-list').onclick = () => setView('list');
+$('btn-example').onclick = () => { finishRename(); st.example = !st.example; needFit = true; saveUI(); render(); };
 $('btn-undo').onclick = () => travel(undo, redo); $('btn-redo').onclick = () => travel(redo, undo);
-$('z-in').onclick = () => zoomAt(1.2); $('z-out').onclick = () => zoomAt(1 / 1.2); $('z-val').onclick = () => zoomAt(1 / cam.z); $('z-fit').onclick = fit;
+$('z-in').onclick = () => zoomAt(1.2); $('z-out').onclick = () => zoomAt(1 / 1.2); $('z-val').onclick = () => zoomAt(1 / cam.z); $('z-fit').onclick = () => fit();
 $('btn-side').onclick = () => document.body.classList.toggle('side-open');
 $('btn-more').onclick = e => openMenu(e.currentTarget, [
   { label: 'Abrir un XML…', icon: ui('upload'), run: () => $('file').click() },
@@ -616,6 +713,8 @@ $('btn-export').onclick = () => {
   $('x-author').value = doc.author; $('x-note').value = doc.note;
   const c = diffDoc(doc), parts = Object.entries(PLURAL).map(([k, w]) => [c.filter(x => x.kind === k).length, w]).filter(([n]) => n).map(([n, w]) => `${n} ${w[n === 1 ? 0 : 1]}`);
   const stages = c.filter(x => x.kind.startsWith('etapa')).length;
+  const names = c.filter(x => /^(pieza|reglas)/.test(x.kind)).length;
+  if (names) parts.push(`${names} ${names === 1 ? 'cambio' : 'cambios'} en las reglas de nombres`);
   if (stages) parts.push(`${stages} ${stages === 1 ? 'cambio' : 'cambios'} en las etapas`);
   $('x-summary').textContent = parts.length ? `Cambios en carpetas y archivos: ${parts.join(', ')}.` : 'Todavía no has cambiado nada de la estructura original.';
   $('export').showModal();

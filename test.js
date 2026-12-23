@@ -21,7 +21,7 @@ d = fresh(); assert.equal(M.removeStage(d, 'approved').id, 'wrap'); assert.equal
 M.removeStage(d, 'wrap'); assert.equal(M.removeStage(d, 'bidding'), null); sane(d);
 d = fresh(); d.stages.reverse(); M.normalize(d); sane(d);
 // XML
-d = fresh(); d.note = 'a & b <c> "d"\nfin\u0001'; get(d, 'p-arte').node.name = 'ARTE & <SET>'; d.trees.drive.children.splice(1, 1);
+d = fresh(); d.note = 'a & b <c> "d"\nfin\u0001'; get(d, 'p-arte').node.name = 'ARTE & <SET>'; d.trees.drive.children = d.trees.drive.children.filter(c => c.id !== 'd-nac');
 const x = M.toXML(d); assert.ok(!/\u0001/.test(x)); assert.ok(x.includes('ARTE &amp; &lt;SET&gt;')); assert.ok(x.includes('clase="renombrada"')); assert.equal((x.match(/clase="eliminada"/g) || []).length, 5);
 // pestañas: solo dentro de hojas de cálculo
 d = fresh(); const D = d.trees.drive;
@@ -31,3 +31,17 @@ assert.ok(M.toXML(d).includes('<pestana id="d-tab-pencil"'));
 d = fresh(); delete d.v; const mm = M.indexTree(d.trees.drive).get('d-master').node; mm.children = mm.children.filter(c => !['d-review', 'd-lib', 'd-dates'].includes(c.id)); mm.children[0].children = []; mm.name = 'MIO';
 M.migrate(d); assert.ok(get(d, 'd-tab-pencil', 'drive')); assert.ok(get(d, 'd-lib', 'drive')); assert.ok(!get(d, 'd-dates', 'drive')); assert.equal(get(d, 'd-master', 'drive').node.name, 'MIO');
 console.log('OK');
+// nombres
+d = fresh(); const root = () => d.trees.project.name;
+assert.equal(M.exampleName(d, root()), '261030 - VERANO EN MADRID'); assert.equal(M.exampleName(d, root(), 'bidding'), 'P26-014 - VERANO EN MADRID');
+assert.equal(M.exampleName(d, '{NO EXISTE} {'), '{NO EXISTE} {');
+assert.ok(M.renameToken(d, 't-code', ' {nº job} ')); assert.equal(root(), '{Nº JOB} - {TÍTULO}'); assert.equal(M.renameToken(d, 't-code', 'TÍTULO'), false);
+M.removeToken(d, 't-title'); assert.equal(root(), '{Nº JOB} - TÍTULO');
+// versión 2 → 3: nombres antiguos, nombres propios y plantillas nuevas
+d = fresh(); d.v = 2; delete d.naming; get(d, 'p-root').node.name = 'CÓDIGO - TÍTULO'; get(d, 'p-pencil').node.name = 'MI PENCIL';
+d.trees.drive.children = d.trees.drive.children.filter(c => c.id !== 'd-lib-root'); get(d, 'd-templates', 'drive').node.children = [];
+M.normalize(M.migrate(d)); assert.equal(root(), '{CÓDIGO} - {TÍTULO}'); assert.equal(get(d, 'p-pencil').node.name, 'MI PENCIL');
+assert.equal(get(d, 'd-td', 'drive').node.children.length, 7); assert.ok(get(d, 'd-lib-hotels', 'drive')); assert.ok(!get(d, 'd-t-pencil', 'drive'), 'lo borrado sigue borrado'); sane(d);
+const ids = []; for (const l of ['drive', 'project']) M.walk(fresh().trees[l], n => ids.push(n.id)); assert.equal(new Set(ids).size, ids.length, 'ids únicos');
+assert.equal(M.diffDoc(fresh()).length, 0);
+console.log('OK nombres');

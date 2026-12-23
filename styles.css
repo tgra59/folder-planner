@@ -191,3 +191,29 @@ dialog .summary { color: var(--ink); }
 .ghost { position: fixed; z-index: 60; left: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 9px; background: var(--panel); border: 1px solid var(--accent); box-shadow: var(--pop); font-weight: 500; pointer-events: none; }
 .is-dragging, .is-dragging * { cursor: grabbing !important; }
 .item > .ft { width: 17px; height: 17px; }
+.crumb { display: flex; align-items: center; gap: 12px; padding-block: 6px; min-height: 38px; }
+.crumb #caption { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.link { border: 0; background: transparent; color: var(--accent); padding: 3px 8px; border-radius: 6px; font-weight: 500; }
+.link:hover { background: var(--hover); } .link[aria-pressed=true] { background: var(--sel); color: var(--ink); }
+.tok { display: inline-block; border: 0; border-radius: 5px; padding: 0 .35em; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); font-weight: 600; }
+.name .tok { padding: 0 .25em; }
+button.tok { padding: 3px 7px; } button.tok:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.pieces { display: grid; gap: 6px; margin-top: -8px; } .pieces > span { font-size: 12px; color: var(--ink2); } .pieces > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.eg { overflow-wrap: anywhere; }
+.prop { font-weight: 600; margin-right: 6px; color: #8a4b00; }
+.notice { display: grid; gap: 10px; padding: 11px 12px; border-radius: 9px; background: #fdf0d8; color: #4d3000; } .notice .btn { justify-self: start; color: var(--ink); }
+@media (prefers-color-scheme: dark) { .prop { color: #f5c26b; } .notice { background: #433312; color: #fbe6bd; } }
+.help .sample { color: var(--ink); font-size: 14px; margin-top: 14px; } .sample .tok { margin: 0 1px; }
+.canvas.page { overflow: auto; background: var(--panel); }
+.names { max-width: 900px; padding: 20px 24px 70px; } .names h2 { font-size: 15px; margin: 34px 0 4px; } .names h2:first-child { margin-top: 0; }
+.names > p, #schemes > p { color: var(--ink2); margin-bottom: 12px; max-width: 70ch; }
+.names :is(input, textarea) { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
+.names > textarea { margin-top: 6px; } .names > .btn { margin-top: 12px; }
+.token { display: grid; grid-template-columns: 150px 180px minmax(0, 1fr) 30px; gap: 6px 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.toks-head { font-size: 11px; font-weight: 600; color: var(--ink2); padding: 0 0 6px; }
+.tokname { color: var(--accent); font-weight: 600; }
+.token details { grid-column: 1 / -1; } .token summary { color: var(--ink2); font-size: 12px; width: fit-content; }
+.bystage { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 8px 0 3px; } .bystage label { display: flex; align-items: center; gap: 7px; } .bystage input { width: 130px; }
+.scheme { display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
+.scheme:hover { background: var(--hover); } .sch { flex: 1; min-width: 0; display: grid; gap: 3px; } .sch small { overflow-wrap: anywhere; } .where { text-align: right; max-width: 34%; }
+@media (max-width: 759px) { .token { grid-template-columns: 1fr 1fr 38px; } .token > :nth-child(3) { grid-column: 1 / -1; grid-row: 2; } .toks-head { display: none; } .names { padding: 16px 14px 60px; } .names input { font-size: 16px; } .link { font-size: 12px; white-space: nowrap; } }
