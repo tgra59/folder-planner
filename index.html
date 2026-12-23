@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<title>Planificador de carpetas</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="toolbar">
+  <button class="btn icon only-small" id="btn-side" aria-label="Mostrar niveles y etapas" data-icon="panel-left"></button>
+  <h1>Planificador de carpetas</h1>
+  <div class="seg" role="group" aria-label="Forma de ver el árbol">
+    <button id="view-map" data-icon="network">Mapa</button>
+    <button id="view-list" data-icon="list-tree">Lista</button>
+  </div>
+  <div class="group">
+    <button class="btn icon" id="btn-undo" aria-label="Deshacer" title="Deshacer (⌘Z)" data-icon="undo-2"></button>
+    <button class="btn icon" id="btn-redo" aria-label="Rehacer" title="Rehacer (⇧⌘Z)" data-icon="redo-2"></button>
+  </div>
+  <span class="spacer"></span>
+  <button class="btn icon" id="btn-more" aria-label="Más opciones" title="Más opciones" aria-haspopup="menu" data-icon="ellipsis"></button>
+  <button class="btn primary" id="btn-export" data-icon="download">Exportar</button>
+</header>
+<div class="shell">
+  <nav class="sidebar" id="sidebar" aria-label="Niveles y etapas"></nav>
+  <main class="stagearea">
+    <div class="crumb" id="caption" aria-live="polite"></div>
+    <div class="canvas" id="canvas"></div>
+    <div class="zoom" id="zoom" role="group" aria-label="Zoom">
+      <button class="btn icon" id="z-out" aria-label="Alejar" title="Alejar" data-icon="minus"></button>
+      <button class="btn" id="z-val" title="Volver al 100 %">100 %</button>
+      <button class="btn icon" id="z-in" aria-label="Acercar" title="Acercar" data-icon="plus"></button>
+      <button class="btn icon" id="z-fit" aria-label="Ver todo" title="Ver todo" data-icon="maximize"></button>
+    </div>
+  </main>
+  <aside class="inspector" id="inspector" aria-label="Detalles"></aside>
+</div>
+<div class="menu" id="menu" role="menu" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<dialog id="export">
+  <form method="dialog">
+    <h2>Exportar la estructura</h2>
+    <p>Se descarga un archivo XML con las carpetas, las explicaciones y las etapas. Envíalo por email o WhatsApp a quien te pasó este enlace.</p>
+    <label>Tu nombre<input id="x-author" autocomplete="name" maxlength="80"></label>
+    <label>Comentario (opcional)<textarea id="x-note" rows="3" placeholder="Dudas, ideas o lo que quieras contar"></textarea></label>
+    <p class="summary" id="x-summary"></p>
+    <div class="actions">
+      <button class="btn" value="cancel" formnovalidate>Cancelar</button>
+      <span class="spacer"></span>
+      <button class="btn" type="button" id="x-copy" data-icon="copy">Copiar XML</button>
+      <button class="btn primary" type="button" id="x-save" data-icon="download">Descargar XML</button>
+    </div>
+  </form>
+</dialog>
+<input type="file" id="file" accept=".xml,text/xml,application/xml" hidden>
+<noscript>Esta página necesita JavaScript.</noscript>
+<script src="icons.js"></script>
+<script src="model.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
