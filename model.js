@@ -1,12 +1,16 @@
 /* Datos y reglas del planificador. Sin DOM, para poder probarlo con Node (test.js). */
 const TYPES = {
   folder: 'Carpeta', sheet: 'Google Sheets', doc: 'Google Docs', slides: 'Google Slides', form: 'Google Forms',
-  pdf: 'PDF', image: 'Imagen', video: 'Vídeo', other: 'Otro archivo',
+  pdf: 'PDF', image: 'Imagen', video: 'Vídeo', other: 'Otro archivo', tab: 'Pestaña',
 };
 const COLORS = ['#F2A600', '#2EA75A', '#5B6CF0', '#E2557F', '#12A3A8', '#EE7431', '#9A5BD8', '#7C8794'];
+const FILES = Object.keys(TYPES).filter(t => t !== 'folder' && t !== 'tab');
+/* Una carpeta guarda carpetas y archivos; una hoja de cálculo, solo sus pestañas. */
+const canHold = (parent, type) => (type === 'tab' ? parent.type === 'sheet' : parent.type === 'folder');
 const LEVELS = { drive: 'Todo el Drive', project: 'Dentro de un proyecto' };
 
 /* ---------- Punto de partida: la estructura nueva tal como está hoy ---------- */
+const VERSION = 2;
 function baseline() {
   const f = (id, name, desc = '', children = [], extra = {}) => ({ id, type: 'folder', name, desc, children, ...extra });
   const a = (id, type, name, desc = '', extra = {}) => ({ id, type, name, desc, children: [], ...extra });
@@ -18,7 +22,7 @@ function baseline() {
     f(`d-${k}-no`, '4. NO APROBADO', 'Proyectos cancelados.'),
   ]);
   return {
-    author: '', note: '',
+    v: VERSION, author: '', note: '',
     stages: [
       { id: 'bidding', name: 'Bidding', color: COLORS[0], desc: 'Estamos pujando. Solo lo necesario para presupuestar y reservar equipo.' },
       { id: 'approved', name: 'Approved', color: COLORS[1], desc: 'El proyecto está aprobado y empieza la producción.' },
@@ -26,21 +30,29 @@ function baseline() {
     ],
     trees: {
       drive: f('d-root', 'PROYECTOS 2026', 'La carpeta principal del Drive.', [
-        f('d-master', '00. MASTER', 'Lo que hace funcionar el sistema.', [
-          f('d-logos', 'LOGOS', 'Un logo por cliente, marca o agencia.'),
-          f('d-old', 'OLD', 'Archivos sustituidos. Solo consulta.'),
+        f('d-master', '00. MASTER', 'Las hojas maestras y las plantillas de las que tira todo lo demás.', [
+          a('d-projects', 'sheet', 'HAWAI_PROJECTS', 'Master de proyectos. Desde aquí se crean y cambian de estado.', { children: [
+            a('d-tab-projects', 'tab', 'PROJECTS', 'La lista de todos los proyectos.'),
+            a('d-tab-pencil', 'tab', 'PENCIL MASTER', 'Master pencil: junta los pencils de todos los proyectos con número de job.'),
+            a('d-tab-brands', 'tab', 'BRANDS', 'Clientes, marcas y agencias, con su logo.'),
+          ] }),
+          a('d-crew', 'sheet', 'HAWAI_CREW', 'Base de datos de crew y proveedores.'),
+          a('d-dates', 'sheet', 'HAWAI_KEY_DATES', 'Fechas clave.'),
+          a('d-review', 'sheet', '_REVIEW · CREW ROLES', 'Puestos de crew pendientes de revisar.'),
+          a('d-log', 'doc', 'HAWAI · SYSTEM LOG', 'Registro de cambios del sistema.'),
+          a('d-lib', 'other', 'HAWAI_CREWLIST_LIB', 'Código (Apps Script) que usan todas las crew lists.'),
           f('d-templates', 'TEMPLATES', 'Plantillas que se copian a cada proyecto nuevo.', [
             a('d-t-pencil', 'sheet', 'TEMPLATE_PENCIL', 'Plantilla del pencil de cada proyecto.'),
             a('d-t-crew', 'sheet', 'TEMPLATE_CREWLIST', 'Plantilla de crew list, con una pestaña por día.'),
             a('d-t-cart', 'slides', 'TEMPLATE_CARTELERIA', 'Plantilla de carteles de set, camerinos, etc.'),
+            f('d-t-folder', 'CÓDIGO - TÍTULO', 'Carpeta modelo. Lo que lleva se diseña en «Dentro de un proyecto».'),
           ]),
-          a('d-projects', 'sheet', 'HAWAI_PROJECTS', 'Lista de proyectos, y de clientes y marcas con su logo.'),
-          a('d-crew', 'sheet', 'HAWAI_CREW', 'Agenda de crew y proveedores.'),
-          a('d-dates', 'sheet', 'HAWAI_KEY_DATES', 'Fechas clave.'),
-          a('d-log', 'doc', 'HAWAI · SYSTEM LOG', 'Registro de cambios del sistema.'),
+          f('d-logos', 'LOGOS', 'Un logo por cliente, marca o agencia.'),
+          f('d-old', 'OLD', 'Archivos sustituidos. Solo consulta.'),
         ]),
         division('nac', '01. NACIONAL'),
         division('ser', '02. SERVICE'),
+        a('d-readme', 'doc', 'README · ESTRUCTURA', 'La guía del equipo sobre cómo está organizado el Drive.'),
       ]),
       project: f('p-root', 'CÓDIGO - TÍTULO', 'La carpeta de cada proyecto.', [
         f('p-brief', '0. BRIEF', '', [], B),
@@ -65,6 +77,19 @@ function baseline() {
       ], B),
     },
   };
+}
+
+/* Lo que se añadió al punto de partida en la versión 2: entra también en los trabajos empezados antes. */
+const ADDED_V2 = ['d-readme', 'd-tab-projects', 'd-tab-pencil', 'd-tab-brands', 'd-review', 'd-lib', 'd-t-folder'];
+function migrate(doc) {
+  if (doc.v >= VERSION) return doc;
+  const base = indexTree(baseline().trees.drive), now = indexTree(doc.trees.drive);
+  for (const id of ADDED_V2) {
+    const { node, parent } = base.get(id), home = now.get(parent.id);
+    if (!now.has(id) && home && canHold(home.node, node.type)) home.node.children.push(node);
+  }
+  doc.v = VERSION;
+  return doc;
 }
 
 /* ---------- Árbol ---------- */
@@ -94,7 +119,7 @@ function uniqueName(parent, name) {
 }
 function moveNode(root, id, parentId, index) {
   const idx = indexTree(root), e = idx.get(id), t = idx.get(parentId);
-  if (!e || !e.parent || !t || t.node.type !== 'folder' || contains(e.node, parentId)) return false;
+  if (!e || !e.parent || !t || !canHold(t.node, e.node.type) || contains(e.node, parentId)) return false;
   const from = e.parent.children.indexOf(e.node);
   if (index == null) index = t.node.children.length;
   if (e.parent === t.node && from < index) index--;
@@ -181,7 +206,7 @@ const esc = s => xmlClean(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 function toXML(doc, when = new Date()) {
   const at = o => Object.entries(o).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => ` ${k}="${esc(v)}"`).join('');
   const L = ['<?xml version="1.0" encoding="UTF-8"?>',
-    `<estructura${at({ version: 1, autor: doc.author, exportado: when.toISOString() })}>`];
+    `<estructura${at({ version: VERSION, autor: doc.author, exportado: when.toISOString() })}>`];
   if (doc.note) L.push(`  <comentario>${esc(doc.note)}</comentario>`);
   L.push('  <!-- Una carpeta aparece en la etapa "desde" y sigue existiendo en todas las siguientes. -->', '  <etapas>');
   doc.stages.forEach((s, i) => {
@@ -195,7 +220,7 @@ function toXML(doc, when = new Date()) {
     const known = indexTree(base.trees[level]);
     L.push(`  <nivel${at({ id: level, nombre: LEVELS[level] })}>`);
     const emit = (n, pad, parents) => {
-      const path = [...parents, n.name], tag = n.type === 'folder' ? 'carpeta' : 'archivo', o = { id: n.id, nombre: n.name };
+      const path = [...parents, n.name], tag = { folder: 'carpeta', tab: 'pestana' }[n.type] || 'archivo', o = { id: n.id, nombre: n.name };
       if (tag === 'archivo') { o.tipo = n.type; o.formato = TYPES[n.type]; }
       if (level === 'project') {
         o.desde = n.stage;
@@ -236,12 +261,13 @@ function fromXML(text) {
     seen.add(id);
     const tipo = e.getAttribute('tipo');
     const n = {
-      id, type: e.nodeName === 'carpeta' ? 'folder' : (tipo !== 'folder' && Object.hasOwn(TYPES, tipo) ? tipo : 'other'),
+      id, type: { carpeta: 'folder', pestana: 'tab' }[e.nodeName] || (FILES.includes(tipo) ? tipo : 'other'),
       name: e.getAttribute('nombre') || 'Sin nombre', desc: text1(e, 'descripcion'), children: [],
     };
     if (level === 'project') n.stage = e.getAttribute('desde');
     else if (e.getAttribute('proyectos-en-etapa')) n.holds = e.getAttribute('proyectos-en-etapa').split(' ');
     if (n.type === 'folder') n.children = kids(e, 'carpeta', 'archivo').map(c => read(c, level));
+    else if (n.type === 'sheet') n.children = kids(e, 'pestana').map(c => read(c, level));
     return n;
   };
   const trees = {};
@@ -250,9 +276,9 @@ function fromXML(text) {
     if (!top) throw new Error(`Al archivo le falta la parte «${LEVELS[level]}».`);
     trees[level] = read(top, level);
   }
-  return normalize({ author: root.getAttribute('autor') || '', note: text1(root, 'comentario'), stages, trees });
+  return normalize(migrate({ v: Number(root.getAttribute('version')) || 1, author: root.getAttribute('autor') || '', note: text1(root, 'comentario'), stages, trees }));
 }
 
 if (typeof module !== 'undefined') module.exports = {
-  TYPES, COLORS, LEVELS, baseline, walk, indexTree, pathOf, moveNode, copyNode, uniqueName, normalize, setStage, removeStage, stageIndex, diffDoc, toXML, clone,
+  TYPES, FILES, canHold, migrate, COLORS, LEVELS, baseline, walk, indexTree, pathOf, moveNode, copyNode, uniqueName, normalize, setStage, removeStage, stageIndex, diffDoc, toXML, clone,
 };

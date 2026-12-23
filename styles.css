@@ -190,3 +190,4 @@ dialog .summary { color: var(--ink); }
 .node .add:hover { background: var(--sel); }
 .ghost { position: fixed; z-index: 60; left: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-radius: 9px; background: var(--panel); border: 1px solid var(--accent); box-shadow: var(--pop); font-weight: 500; pointer-events: none; }
 .is-dragging, .is-dragging * { cursor: grabbing !important; }
+.item > .ft { width: 17px; height: 17px; }

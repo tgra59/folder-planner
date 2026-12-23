@@ -11,7 +11,7 @@ Todo ocurre en el navegador: no hay servidor y nada de lo que se escribe sale de
 ## El XML
 
 - `etapas`: en orden, con su color y descripción.
-- `nivel id="drive"` y `nivel id="project"`: los dos árboles, con `carpeta` y `archivo` anidados.
+- `nivel id="drive"` y `nivel id="project"`: los dos árboles, con `carpeta`, `archivo` y `pestana` (de una hoja de cálculo) anidados.
   - `desde`: etapa en la que aparece. Sigue existiendo en todas las siguientes.
   - `proyectos-en-etapa`: esa carpeta del Drive guarda los proyectos de esas etapas.
   - `origen`: `original` o `nueva`.

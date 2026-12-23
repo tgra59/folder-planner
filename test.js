@@ -23,4 +23,11 @@ d = fresh(); d.stages.reverse(); M.normalize(d); sane(d);
 // XML
 d = fresh(); d.note = 'a & b <c> "d"\nfin\u0001'; get(d, 'p-arte').node.name = 'ARTE & <SET>'; d.trees.drive.children.splice(1, 1);
 const x = M.toXML(d); assert.ok(!/\u0001/.test(x)); assert.ok(x.includes('ARTE &amp; &lt;SET&gt;')); assert.ok(x.includes('clase="renombrada"')); assert.equal((x.match(/clase="eliminada"/g) || []).length, 5);
+// pestañas: solo dentro de hojas de cálculo
+d = fresh(); const D = d.trees.drive;
+assert.equal(M.moveNode(D, 'd-tab-pencil', 'd-master'), false); assert.equal(M.moveNode(D, 'd-crew', 'd-projects'), false); assert.ok(M.moveNode(D, 'd-tab-pencil', 'd-crew'));
+assert.ok(M.toXML(d).includes('<pestana id="d-tab-pencil"'));
+// un trabajo de la versión 1 recibe lo nuevo sin perder lo suyo
+d = fresh(); delete d.v; const mm = M.indexTree(d.trees.drive).get('d-master').node; mm.children = mm.children.filter(c => !['d-review', 'd-lib', 'd-dates'].includes(c.id)); mm.children[0].children = []; mm.name = 'MIO';
+M.migrate(d); assert.ok(get(d, 'd-tab-pencil', 'drive')); assert.ok(get(d, 'd-lib', 'drive')); assert.ok(!get(d, 'd-dates', 'drive')); assert.equal(get(d, 'd-master', 'drive').node.name, 'MIO');
 console.log('OK');

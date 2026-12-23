@@ -34,6 +34,7 @@ const GLYPH = {
   other: ['#7C8794', '<path d="M9 14.500h.01M12 14.500h.01M15 14.500h.01"/>'],
 };
 function fileIcon(type, color = BLUE) {
+  if (type === 'tab') return svg('<path d="M3 5.500A1.500 1.500 0 0 1 4.500 4h15A1.500 1.500 0 0 1 21 5.500V16H3z" fill="#1E9E57" fill-opacity=".3"/><path d="M5 16h9v3.500a1.500 1.500 0 0 1-1.500 1.500h-6A1.500 1.500 0 0 1 5 19.500z" fill="#1E9E57"/><path d="M3 10h18M10 4v12" stroke="#1E9E57" stroke-width="1.500"/>', 'ft');
   if (type === 'folder') {
     const s = svg('<path class="back" d="M2 6.500A2.500 2.500 0 0 1 4.500 4h4.100c.700 0 1.300.300 1.800.800L11.700 6H19.500A2.500 2.500 0 0 1 22 8.500V17.500A2.500 2.500 0 0 1 19.500 20h-15A2.500 2.500 0 0 1 2 17.500z"/><path class="front" d="M2 10.500A1.500 1.500 0 0 1 3.500 9h17a1.500 1.500 0 0 1 1.500 1.500v7a2.500 2.500 0 0 1-2.500 2.500h-15A2.500 2.500 0 0 1 2 17.500z"/>', 'ft folder');
     s.style.setProperty('--c', color);
@@ -56,7 +57,7 @@ let cam = { x: 40, y: 40, z: 1 }, needFit = true;
 
 function readJSON(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }
 function load() {
-  try { const d = readJSON(KEY); if (d && d.stages && d.trees) return normalize(d); } catch { /* copia dañada: se empieza de cero */ }
+  try { const d = readJSON(KEY); if (d && d.stages && d.trees) return normalize(migrate(d)); } catch { /* copia dañada: se empieza de cero */ }
   return normalize(baseline());
 }
 function save() {
@@ -64,7 +65,12 @@ function save() {
   catch { if (!saveFailed) toast('Este navegador no deja guardar. Exporta antes de cerrar la página.'); saveFailed = true; }
 }
 function saveUI() { st.closed = [...closed]; try { localStorage.setItem(UI_KEY, JSON.stringify(st)); } catch { /* solo preferencias */ } }
-const tree = () => doc.trees[st.level];
+/* La carpeta MASTER es la misma del Drive, vista de cerca. Si se borra, su vista desaparece. */
+const master = () => indexTree(doc.trees.drive).get('d-master')?.node;
+const inMaster = () => st.level === 'drive' && !!st.master && !!master();
+const tree = () => (inMaster() ? master() : doc.trees[st.level]);
+const viewKey = () => (inMaster() ? 'master' : st.level);
+const viewName = () => (inMaster() ? 'Hojas maestras' : LEVELS[st.level]);
 const stageOf = id => doc.stages.find(s => s.id === id);
 const viewIdx = () => (st.level === 'project' && st.stage ? stageIndex(doc, st.stage) : Infinity);
 const shown = n => st.level !== 'project' || stageIndex(doc, n.stage) <= viewIdx();
@@ -147,7 +153,7 @@ function focusNode(id) {
 }
 function addNode(parentId, type) {
   const e = indexTree(tree()).get(parentId);
-  const node = { id: newId(), type, name: uniqueName(e.node, type === 'folder' ? 'Nueva carpeta' : `Nuevo ${TYPES[type]}`), desc: '', children: [] };
+  const node = { id: newId(), type, name: uniqueName(e.node, { folder: 'Nueva carpeta', tab: 'Nueva pestaña' }[type] || `Nuevo ${TYPES[type]}`), desc: '', children: [] };
   if (st.level === 'project') {
     const i = Math.max(stageIndex(doc, e.node.stage), st.stage ? viewIdx() : 0);
     node.stage = doc.stages[i].id;
@@ -162,7 +168,7 @@ function removeNode(id) {
   const i = e.parent.children.indexOf(e.node), next = e.parent.children[i + 1] || e.parent.children[i - 1] || e.parent;
   let inside = -1; walk(e.node, () => inside++);
   selected = shown(next) ? next.id : e.parent.id;
-  change(() => { e.parent.children.splice(i, 1); }, `«${e.node.name}» eliminada${inside ? `, con ${inside} ${inside === 1 ? 'elemento' : 'elementos'} dentro` : ''}.`.replace('eliminada', e.node.type === 'folder' ? 'eliminada' : 'eliminado'));
+  change(() => { e.parent.children.splice(i, 1); }, `«${e.node.name}» eliminada${inside ? `, con ${inside} ${inside === 1 ? 'elemento' : 'elementos'} dentro` : ''}.`.replace('eliminada', ['folder', 'tab'].includes(e.node.type) ? 'eliminada' : 'eliminado'));
   focusNode(selected);
 }
 function duplicate(id) {
@@ -199,16 +205,17 @@ function chooseStage(id, stageId) {
     return p.length ? `También pasa a ${n}: ${p.join(' y ')}.` : '';
   });
 }
-const addItems = id => [
+const addItems = id => indexTree(tree()).get(id).node.type === 'sheet' ? [{ label: 'Pestaña', icon: fileIcon('tab'), run: () => addNode(id, 'tab') }] : [
   { label: 'Carpeta', icon: fileIcon('folder'), key: 'N', run: () => addNode(id, 'folder') }, '-',
-  ...Object.keys(TYPES).filter(t => t !== 'folder').map(t => ({ label: TYPES[t], icon: fileIcon(t), run: () => addNode(id, t) })),
+  ...FILES.map(t => ({ label: TYPES[t], icon: fileIcon(t), run: () => addNode(id, t) })),
 ];
 function nodeMenu(at, id) {
   const { node, parent } = indexTree(tree()).get(id), root = !parent;
   openMenu(at, [
     node.type === 'folder' && { label: 'Nueva subcarpeta', icon: ui('folder-plus'), key: 'N', run: () => addNode(id, 'folder') },
     node.type === 'folder' && { label: 'Nuevo archivo…', icon: ui('file-plus'), run: () => openMenu(at, addItems(id).slice(2)) },
-    node.type === 'folder' && '-',
+    node.type === 'sheet' && { label: 'Nueva pestaña', icon: ui('plus'), run: () => addNode(id, 'tab') },
+    canHold(node, 'folder') || node.type === 'sheet' ? '-' : null,
     { label: 'Cambiar nombre', icon: ui('pencil'), key: '↩', run: () => rename(id) },
     !root && { label: 'Duplicar', icon: ui('copy'), key: '⌘D', run: () => duplicate(id) },
     !root && { label: 'Subir', icon: ui('arrow-up'), key: '⌥↑', run: () => shift(id, -1) },
@@ -245,7 +252,7 @@ function wire(e, n, isRoot) {
   e.setAttribute('role', 'treeitem');
   e.setAttribute('aria-selected', selected === n.id);
   e.tabIndex = (selected ? selected === n.id : isRoot) ? 0 : -1;
-  if (n.type === 'folder' && n.children.some(shown)) e.setAttribute('aria-expanded', !closed.has(n.id));
+  if (n.children.some(shown)) e.setAttribute('aria-expanded', !closed.has(n.id));
   e.addEventListener('click', () => { if (editing !== n.id) select(n.id, true); });
   e.addEventListener('focus', () => { if (!press && selected !== n.id && e.matches(':focus-visible')) select(n.id, true); });
   e.addEventListener('dblclick', ev => { if (!ev.target.closest('button')) rename(n.id); });
@@ -300,7 +307,9 @@ function dropZone(e, n, isRoot, y) {
   if (!d || contains(d.node, n.id)) return null;
   if (isRoot) return 'in';
   const r = e.getBoundingClientRect(), t = (y - r.top) / r.height;
-  if (n.type !== 'folder') return t < .5 ? 'before' : 'after';
+  const beside = canHold(indexTree(tree()).get(n.id).parent, d.node.type), inside = canHold(n, d.node.type);
+  if (!beside) return inside ? 'in' : null;
+  if (!inside) return t < .5 ? 'before' : 'after';
   return t < .27 ? 'before' : t > .73 ? 'after' : 'in';
 }
 const clearDrop = () => document.querySelectorAll('.drop-in,.drop-before,.drop-after').forEach(x => x.classList.remove('drop-in', 'drop-before', 'drop-after'));
@@ -314,7 +323,7 @@ function holdsTags(n) {
 const W = 244, GAP = 46, VGAP = 7;
 let lastPos = new Map(), lastLevel = null;
 function renderMap() {
-  const world = el('div', { class: 'world', role: 'tree', 'aria-label': LEVELS[st.level] }), pos = new Map(), lines = [];
+  const world = el('div', { class: 'world', role: 'tree', 'aria-label': viewName() }), pos = new Map(), lines = [];
   const height = n => (n.desc || (st.level === 'drive' && n.holds?.length) ? 54 : 38);
   let y = 0, right = 0;
   const place = (n, depth) => {
@@ -344,7 +353,7 @@ function renderMap() {
     const second = st.level === 'drive' && n.holds?.length ? el('span', { class: 'tags' }, ...holdsTags(n)) : n.desc && el('span', { class: 'desc', title: n.desc }, n.desc);
     const e = el('div', { class: `node ${n.type === 'folder' ? 'is-folder' : 'is-file'}${isNew(n) ? ' is-new' : ''}${parent ? '' : ' is-root'}` },
       fileIcon(n.type, nodeColor(n)), el('span', { class: 'text' }, nameEl(n), second),
-      n.type === 'folder' && button('add', `Añadir dentro de ${n.name}`, ui('plus'), b => { select(n.id); openMenu(b.isConnected ? b : $('canvas').querySelector(`[data-id="${CSS.escape(n.id)}"]`), addItems(n.id)); }),
+      ['folder', 'sheet'].includes(n.type) && button('add', `Añadir dentro de ${n.name}`, ui('plus'), b => { select(n.id); openMenu(b.isConnected ? b : $('canvas').querySelector(`[data-id="${CSS.escape(n.id)}"]`), addItems(n.id)); }),
       has && button('fold' + (hidden ? ' closed' : ''), hidden ? `Abrir (${hidden} dentro)` : 'Cerrar', hidden ? String(hidden) : ui('minus'), () => toggle(n.id)));
     e.setAttribute('aria-level', depth + 1);
     e.setAttribute('aria-label', label(n));
@@ -355,9 +364,9 @@ function renderMap() {
   });
   world.dataset.w = right; world.dataset.h = y;
   $('canvas').replaceChildren(world);
-  if (needFit || lastLevel !== st.level) { fit(); needFit = false; } else applyCam();
+  if (needFit || lastLevel !== viewKey()) { fit(); needFit = false; } else applyCam();
   // Al cambiar de etapa o mover algo, cada carpeta viaja a su sitio para que se vea qué ha cambiado.
-  if (lastLevel === st.level && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (lastLevel === viewKey() && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const ease = { duration: 260, easing: 'cubic-bezier(.16,1,.3,1)' };
     let moved = false;
     world.querySelectorAll('.node').forEach(e => {
@@ -367,20 +376,20 @@ function renderMap() {
     });
     if (moved) g.animate([{ opacity: 0 }, { opacity: 1 }], ease);
   }
-  lastPos = pos; lastLevel = st.level;
+  lastPos = pos; lastLevel = viewKey();
 }
 function walkShown(n, fn, parent = null, depth = 0) { fn(n, parent, depth); kidsOf(n).forEach(c => walkShown(c, fn, n, depth + 1)); }
 const label = n => `${n.name}, ${TYPES[n.type]}${st.level === 'project' ? `, desde ${stageOf(n.stage).name}` : ''}`;
 
 function renderList() {
-  const top = $('canvas').scrollTop, body = el('div', { role: 'tree', 'aria-label': LEVELS[st.level], class: 'rows' });
+  const top = $('canvas').scrollTop, body = el('div', { role: 'tree', 'aria-label': viewName(), class: 'rows' });
   walkShown(tree(), (n, parent, depth) => {
     const has = n.children.some(shown);
     const e = el('div', { class: `row${isNew(n) ? ' is-new' : ''}` },
       el('span', { class: 'c-name' },
         has ? button('twist' + (closed.has(n.id) ? '' : ' open'), closed.has(n.id) ? 'Abrir' : 'Cerrar', ui('chevron-right'), () => toggle(n.id)) : el('span', { class: 'twist' }),
         fileIcon(n.type, nodeColor(n)), nameEl(n),
-        n.type === 'folder' && button('add', `Añadir dentro de ${n.name}`, ui('plus'), b => { const r = b.getBoundingClientRect(); select(n.id); openMenu({ x: r.left, y: r.bottom }, addItems(n.id)); })),
+        ['folder', 'sheet'].includes(n.type) && button('add', `Añadir dentro de ${n.name}`, ui('plus'), b => { const r = b.getBoundingClientRect(); select(n.id); openMenu({ x: r.left, y: r.bottom }, addItems(n.id)); })),
       el('span', { class: 'c-desc', title: n.desc }, n.desc || ''),
       el('span', { class: 'c-stage' }, ...(st.level === 'project' ? [dot(nodeColor(n)), stageOf(n.stage).name] : holdsTags(n))));
     e.style.setProperty('--d', depth); e.style.setProperty('--c', nodeColor(n));
@@ -455,22 +464,23 @@ addEventListener('pointermove', e => {
 $('canvas').addEventListener('click', e => { if (!e.target.closest('.node,.row,.head') && !panned && selected) { selected = null; render(); } });
 
 /* ---------- Barra lateral ---------- */
-function goLevel(l) { finishRename(); st.level = l; selected = null; document.body.classList.remove('side-open'); saveUI(); render(); }
+function goLevel(l, m = false) { finishRename(); st.level = l; st.master = m; selected = null; document.body.classList.remove('side-open'); saveUI(); render(); }
 function goStage(id) { finishRename(); st.level = 'project'; st.stage = id; selected = null; document.body.classList.remove('side-open'); saveUI(); render(); }
 function countNew(id) { let n = 0; walk(doc.trees.project, (x, p) => { if (p && x.type === 'folder' && x.stage === id) n++; }); return n; }
 function renderSidebar() {
   const item = (on, icon, text, run, extra) => el('button', { class: 'item', 'aria-current': on ? 'true' : null, onclick: run }, icon, el('span', { class: 'lbl' }, text), extra);
   const inProject = st.level === 'project';
-  $('sidebar').replaceChildren(
+  $('sidebar').replaceChildren(...[
     el('h2', {}, 'Nivel'),
-    item(!inProject, ui('hard-drive'), LEVELS.drive, () => goLevel('drive')),
+    item(!inProject && !inMaster(), ui('hard-drive'), LEVELS.drive, () => goLevel('drive')),
+    master() && item(inMaster(), fileIcon('sheet'), 'Hojas maestras', () => goLevel('drive', true)),
     item(inProject, ui('folder-open'), LEVELS.project, () => goLevel('project')),
     el('h2', {}, 'Etapas del proyecto'),
     item(inProject && !st.stage, ui('layers'), 'Todas las etapas', () => goStage(null)),
     ...doc.stages.map(s => item(inProject && st.stage === s.id, dot(s.color), s.name, () => goStage(s.id),
       el('span', { class: 'count', title: 'Carpetas que se añaden en esta etapa' }, '+' + countNew(s.id)))),
     el('button', { class: 'item new', onclick: addStage }, ui('plus'), el('span', { class: 'lbl' }, 'Nueva etapa')),
-    el('p', { class: 'foot' }, 'Se guarda solo en este navegador. Para compartirlo, usa Exportar.'));
+    el('p', { class: 'foot' }, 'Se guarda solo en este navegador. Para compartirlo, usa Exportar.')].filter(Boolean));
 }
 function addStage() {
   finishRename();
@@ -494,8 +504,8 @@ function renderInspector() {
   if (e) return box.replaceChildren(...nodePanel(e));
   if (st.level === 'project' && st.stage) return box.replaceChildren(...stagePanel(stageOf(st.stage)));
   box.replaceChildren(el('div', { class: 'help' },
-    el('h2', {}, st.level === 'drive' ? 'Todo el Drive' : 'Dentro de un proyecto'),
-    el('p', {}, st.level === 'drive' ? 'Dónde vive cada cosa: divisiones, plantillas y las carpetas que guardan los proyectos.' : 'Las carpetas que recibe cada proyecto. El color dice en qué etapa aparecen.'),
+    el('h2', {}, viewName()),
+    el('p', {}, inMaster() ? 'Las hojas de las que tira todo: proyectos, master pencil, crew, fechas y plantillas. Una hoja se abre para ver sus pestañas.' : st.level === 'drive' ? 'Dónde vive cada cosa: divisiones, plantillas y las carpetas que guardan los proyectos.' : 'Las carpetas que recibe cada proyecto. El color dice en qué etapa aparecen.'),
     el('ul', {},
       el('li', {}, 'Haz clic en una carpeta para explicar qué va dentro.'),
       el('li', {}, 'Pulsa ', ui('plus'), ' para añadir subcarpetas o archivos de ejemplo.'),
@@ -515,9 +525,9 @@ function nodePanel({ node: n, parent }) {
   out.push(el('div', { class: 'title' }, fileIcon(n.type, nodeColor(n)), el('span', {}, TYPES[n.type]), closeButton()));
   out.push(field('Nombre', name, parent ? null : st.level === 'project' ? 'Es el modelo de nombre de todos los proyectos.' : null));
   out.push(field(folder ? 'Qué va dentro' : 'Para qué sirve', desc));
-  if (!folder) {
-    const s = el('select', { onchange: () => change(() => { n.type = s.value; }) }, ...Object.keys(TYPES).filter(t => t !== 'folder').map(t => el('option', { value: t }, TYPES[t])));
-    s.value = n.type; out.push(field('Tipo de archivo', s));
+  if (!folder && n.type !== 'tab') {
+    const s = el('select', { disabled: n.children.length > 0, onchange: () => change(() => { n.type = s.value; }) }, ...FILES.map(t => el('option', { value: t }, TYPES[t])));
+    s.value = n.type; out.push(field('Tipo de archivo', s, n.children.length ? 'Tiene pestañas, así que no se puede cambiar.' : null));
   }
   if (st.level === 'project' && parent) {
     const from = stageIndex(doc, n.stage);
@@ -540,11 +550,12 @@ function nodePanel({ node: n, parent }) {
   }
   if (parent) {
     const s = el('select', { onchange: () => moveTo(n.id, s.value) });
-    for (const [id, x] of idx) if (x.node.type === 'folder' && !contains(n, id)) s.append(el('option', { value: id }, '\u2003'.repeat(x.depth) + x.node.name));
+    for (const [id, x] of idx) if (canHold(x.node, n.type) && !contains(n, id)) s.append(el('option', { value: id }, '\u2003'.repeat(x.depth) + x.node.name));
     s.value = parent.id; out.push(field('Está dentro de', s));
   }
   const act = (text, icon, run, cls = '') => el('button', { class: 'btn ' + cls, onclick: ev => run(ev.currentTarget) }, ui(icon), text);
   if (folder) out.push(el('div', { class: 'pair' }, act('Subcarpeta', 'folder-plus', () => addNode(n.id, 'folder')), act('Archivo', 'file-plus', b => openMenu(b, addItems(n.id).slice(2)))));
+  if (n.type === 'sheet') out.push(el('div', { class: 'pair' }, act('Pestaña', 'plus', () => addNode(n.id, 'tab'))));
   if (parent) out.push(el('div', { class: 'pair end' }, act('Duplicar', 'copy', () => duplicate(n.id)), act('Eliminar', 'trash-2', () => removeNode(n.id), 'danger')));
   return out;
 }
@@ -577,10 +588,10 @@ function renderBar() {
   $('btn-undo').disabled = !undo.length; $('btn-redo').disabled = !redo.length;
   $('view-map').setAttribute('aria-pressed', st.view === 'map'); $('view-list').setAttribute('aria-pressed', st.view === 'list');
   $('zoom').hidden = st.view !== 'map';
-  let total = 0, fresh = 0, bare = 0;
-  walk(tree(), (n, p) => { if (n.type === 'folder' && p && shown(n)) { total++; if (isNew(n)) fresh++; if (!n.desc.trim()) bare++; } });
-  const where = st.level === 'drive' ? LEVELS.drive : st.stage ? `Proyecto en ${stageOf(st.stage).name}` : 'Proyecto, todas las etapas';
-  $('caption').replaceChildren(el('strong', {}, where), ` ${total} ${total === 1 ? 'carpeta' : 'carpetas'}${st.stage && st.level === 'project' ? `, ${fresh} ${fresh === 1 ? 'nueva' : 'nuevas'} en esta etapa` : ''}${bare ? `, ${bare} sin explicar` : ''}`);
+  let total = 0, fresh = 0, bare = 0, files = 0;
+  walk(tree(), (n, p) => { if (FILES.includes(n.type) && shown(n)) files++; if (n.type === 'folder' && p && shown(n)) { total++; if (isNew(n)) fresh++; if (!n.desc.trim()) bare++; } });
+  const where = st.level === 'drive' ? viewName() : st.stage ? `Proyecto en ${stageOf(st.stage).name}` : 'Proyecto, todas las etapas';
+  $('caption').replaceChildren(el('strong', {}, where), ` ${total} ${total === 1 ? 'carpeta' : 'carpetas'}, ${files} ${files === 1 ? 'archivo' : 'archivos'}${st.stage && st.level === 'project' ? `, ${fresh} ${fresh === 1 ? 'carpeta nueva' : 'carpetas nuevas'} en esta etapa` : ''}${bare ? `, ${bare} ${bare === 1 ? 'carpeta' : 'carpetas'} sin explicar` : ''}`);
 }
 function render() { renderCanvas(); renderSidebar(); renderInspector(); renderBar(); }
 function setView(v) { finishRename(); st.view = v; needFit = true; saveUI(); render(); }
@@ -644,7 +655,7 @@ addEventListener('keydown', e => {
   else if (k === 'Enter') rename(n.id);
   else if (k === 'Backspace' || k === 'Delete') removeNode(n.id);
   else if (k === 'Escape') { selected = null; render(); }
-  else if (k.toLowerCase() === 'n') addNode(n.type === 'folder' ? n.id : c.parent.id, 'folder');
+  else if (k.toLowerCase() === 'n') n.type === 'tab' ? addNode(c.parent.id, 'tab') : addNode(n.type === 'folder' ? n.id : c.parent.id, 'folder');
   else return;
   e.preventDefault();
 });
