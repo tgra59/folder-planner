@@ -10,7 +10,7 @@ const canHold = (parent, type) => (type === 'tab' ? parent.type === 'sheet' : pa
 const LEVELS = { drive: 'Todo el Drive', project: 'Dentro de un proyecto' };
 
 /* ---------- Punto de partida: la estructura nueva tal como está hoy ---------- */
-const VERSION = 3;
+const VERSION = 4;
 function baseline() {
   const f = (id, name, desc = '', children = [], extra = {}) => ({ id, type: 'folder', name, desc, children, ...extra });
   const a = (id, type, name, desc = '', extra = {}) => ({ id, type, name, desc, children: [], ...extra });
@@ -18,7 +18,7 @@ function baseline() {
   const division = (k, name) => f('d-' + k, name, '', [
     f(`d-${k}-pitch`, '1. PITCH', 'Proyectos en bidding o en espera.', [], { holds: ['bidding'] }),
     f(`d-${k}-active`, '2. ACTIVE', 'Proyectos aprobados, con todas sus carpetas.', [], { holds: ['approved'] }),
-    f(`d-${k}-wrap`, '3. WRAP', 'Proyectos terminados y archivados.', [], { holds: ['wrap'] }),
+    f(`d-${k}-wrap`, '3. COMPLETED', 'Proyectos terminados.', [], { holds: ['completed'], today: 'En el Drive la carpeta se llama 3. WRAP.' }),
     f(`d-${k}-no`, '4. NO APROBADO', 'Proyectos cancelados.'),
   ]);
   return {
@@ -37,7 +37,7 @@ function baseline() {
     stages: [
       { id: 'bidding', name: 'Bidding', color: COLORS[0], desc: 'Estamos pujando. Solo lo necesario para presupuestar y reservar equipo.' },
       { id: 'approved', name: 'Approved', color: COLORS[1], desc: 'El proyecto está aprobado y empieza la producción.' },
-      { id: 'wrap', name: 'Wrap', color: COLORS[2], desc: 'El proyecto ha terminado y se archiva.' },
+      { id: 'completed', name: 'Completed', color: COLORS[2], desc: 'El proyecto ha terminado y se queda aquí.' },
     ],
     trees: {
       drive: f('d-root', 'PROYECTOS 2026', 'La carpeta principal del Drive.', [
@@ -132,6 +132,26 @@ const ADDED = {
     'd-tp', 'd-tp-cast', 'd-tp-trans', 'd-tp-ward', 'd-tl', 'd-tl-nda', 'd-tl-double', 'd-tl-altas', 'd-tl-pleo', 'd-tl-cash',
     'd-lib-root', 'd-lib-hotels', 'd-lib-city', 'p-dk-double', 'p-dk-studio', 'p-dk-house', 'p-dk-hotel', 'p-dk-city'],
 };
+/* Versión 4: la etapa Wrap pasa a ser Completed. Lo que la persona ya había cambiado se respeta. */
+function wrapToCompleted(doc, base) {
+  const s = doc.stages.find(x => x.id === 'wrap'), done = base.stages.find(x => x.id === 'completed');
+  if (s && !doc.stages.some(x => x.id === 'completed')) {
+    s.id = 'completed';
+    if (s.name === 'Wrap') s.name = done.name;
+    if (s.desc === 'El proyecto ha terminado y se archiva.') s.desc = done.desc;
+    const swap = id => (id === 'wrap' ? 'completed' : id);
+    walk(doc.trees.project, n => { n.stage = swap(n.stage); });
+    walk(doc.trees.drive, n => { if (n.holds) n.holds = n.holds.map(swap); });
+    for (const t of doc.naming.tokens) if (t.byStage.wrap) { t.byStage.completed = t.byStage.wrap; delete t.byStage.wrap; }
+  }
+  const was = indexTree(base.trees.drive);
+  walk(doc.trees.drive, n => {
+    if (!/^d-(nac|ser)-wrap$/.test(n.id)) return;
+    const b = was.get(n.id).node;
+    if (n.name === '3. WRAP') { n.name = b.name; n.today = b.today; }
+    if (n.desc === 'Proyectos terminados y archivados.') n.desc = b.desc;
+  });
+}
 function migrate(doc) {
   const from = doc.v || 1;
   if (from >= VERSION) return doc;
@@ -150,6 +170,7 @@ function migrate(doc) {
     });
   }
   if (!doc.naming) doc.naming = base.naming;
+  if (from < 4) wrapToCompleted(doc, base);
   doc.v = VERSION;
   return doc;
 }

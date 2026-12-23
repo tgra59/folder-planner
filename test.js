@@ -8,7 +8,7 @@ assert.equal(M.diffDoc(d).length, 0, 'sin cambios al empezar');
 const sane = d => M.walk(d.trees.project, (n, p) => p && assert.ok(M.stageIndex(d, n.stage) >= M.stageIndex(d, p.stage), n.name));
 sane(d);
 let r = M.setStage(d, 'p-altas', 'bidding'); assert.equal(r.above, 1); assert.equal(get(d, 'p-admin').node.stage, 'bidding'); assert.equal(get(d, 'p-cierre').node.stage, 'approved'); sane(d);
-d = fresh(); r = M.setStage(d, 'p-admin', 'wrap'); assert.equal(r.inside, 4); sane(d);
+d = fresh(); r = M.setStage(d, 'p-admin', 'completed'); assert.equal(r.inside, 4); sane(d);
 r = M.setStage(d, 'p-admin', 'bidding'); assert.equal(get(d, 'p-altas').node.stage, 'bidding'); sane(d);
 d = fresh(); M.setStage(d, 'p-prod', 'approved'); assert.equal(get(d, 'p-pencil').node.stage, 'approved'); sane(d);
 // mover
@@ -17,8 +17,8 @@ assert.equal(M.moveNode(d.trees.project, 'p-root', 'p-arte'), false); assert.equ
 assert.ok(M.moveNode(d.trees.project, 'p-brief', 'p-admin')); M.normalize(d); assert.equal(get(d, 'p-brief').node.stage, 'approved'); sane(d);
 d = fresh(); M.moveNode(d.trees.project, 'p-brief', 'p-root', 2); assert.deepEqual(d.trees.project.children.map(c => c.id).slice(0, 3), ['p-est', 'p-brief', 'p-prod']);
 // etapas
-d = fresh(); assert.equal(M.removeStage(d, 'approved').id, 'wrap'); assert.equal(get(d, 'p-arte').node.stage, 'wrap'); assert.deepEqual(get(d, 'd-ser-active', 'drive').node.holds, []); sane(d);
-M.removeStage(d, 'wrap'); assert.equal(M.removeStage(d, 'bidding'), null); sane(d);
+d = fresh(); assert.equal(M.removeStage(d, 'approved').id, 'completed'); assert.equal(get(d, 'p-arte').node.stage, 'completed'); assert.deepEqual(get(d, 'd-ser-active', 'drive').node.holds, []); sane(d);
+M.removeStage(d, 'completed'); assert.equal(M.removeStage(d, 'bidding'), null); sane(d);
 d = fresh(); d.stages.reverse(); M.normalize(d); sane(d);
 // XML
 d = fresh(); d.note = 'a & b <c> "d"\nfin\u0001'; get(d, 'p-arte').node.name = 'ARTE & <SET>'; d.trees.drive.children = d.trees.drive.children.filter(c => c.id !== 'd-nac');
@@ -45,3 +45,8 @@ assert.equal(get(d, 'd-td', 'drive').node.children.length, 7); assert.ok(get(d, 
 const ids = []; for (const l of ['drive', 'project']) M.walk(fresh().trees[l], n => ids.push(n.id)); assert.equal(new Set(ids).size, ids.length, 'ids únicos');
 assert.equal(M.diffDoc(fresh()).length, 0);
 console.log('OK nombres');
+// versión 3 → 4: Wrap pasa a Completed
+d = fresh(); d.v = 3; d.stages[2] = { ...d.stages[2], id: 'wrap', name: 'Wrap' }; get(d, 'p-post').node.stage = 'wrap'; get(d, 'd-ser-wrap', 'drive').node.holds = ['wrap']; get(d, 'd-ser-wrap', 'drive').node.name = '3. WRAP'; get(d, 'd-nac-wrap', 'drive').node.name = 'MIO';
+M.normalize(M.migrate(d)); assert.deepEqual(d.stages.map(s => s.name), ['Bidding', 'Approved', 'Completed']); assert.equal(get(d, 'p-post').node.stage, 'completed');
+assert.deepEqual(get(d, 'd-ser-wrap', 'drive').node.holds, ['completed']); assert.equal(get(d, 'd-ser-wrap', 'drive').node.name, '3. COMPLETED'); assert.equal(get(d, 'd-nac-wrap', 'drive').node.name, 'MIO');
+console.log('OK etapas');
